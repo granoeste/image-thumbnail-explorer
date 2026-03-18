@@ -1,0 +1,111 @@
+{
+  "name": "image-thumbnail-explorer",
+  "displayName": "Image Thumbnail Explorer",
+  "description": "Display image and video thumbnails in the Explorer sidebar",
+  "version": "1.0.0",
+  "publisher": "granoeste",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": ["Visualization", "Other"],
+  "keywords": ["thumbnail", "image", "gallery", "preview", "stable diffusion", "comfyui", "exif", "metadata", "media"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "imageThumbnails",
+          "title": "Thumbnails",
+          "icon": "$(file-media)"
+        }
+      ]
+    },
+    "views": {
+      "imageThumbnails": [
+        {
+          "id": "imageThumbnails.folders",
+          "name": "Folders"
+        },
+        {
+          "type": "webview",
+          "id": "imageThumbnails.panel",
+          "name": "Preview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "imageThumbnails.showFolder",
+        "title": "Show Thumbnails for This Folder"
+      },
+      {
+        "command": "imageThumbnails.refresh",
+        "title": "Refresh Thumbnails",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "imageThumbnails.openInEditor",
+        "title": "Open Thumbnails in Editor",
+        "icon": "$(window)"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "imageThumbnails.showFolder",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "imageThumbnails.openInEditor",
+          "when": "view == imageThumbnails.panel",
+          "group": "navigation"
+        },
+        {
+          "command": "imageThumbnails.refresh",
+          "when": "view == imageThumbnails.panel",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Image Thumbnail Explorer",
+      "properties": {
+        "imageThumbnails.thumbnailSize": {
+          "type": "string",
+          "default": "medium",
+          "enum": ["small", "medium", "large"],
+          "enumDescriptions": [
+            "80px thumbnails",
+            "120px thumbnails",
+            "180px thumbnails"
+          ],
+          "description": "Size of thumbnail images in the panel"
+        },
+        "imageThumbnails.thumbnailFit": {
+          "type": "string",
+          "default": "crop",
+          "enum": ["crop", "fitHeight", "fitWidth", "fitCenter"],
+          "enumDescriptions": [
+            "Crop to square (cover)",
+            "Fit vertically — fixed height, width adjusts to aspect ratio",
+            "Fit horizontally — fixed width, height adjusts to aspect ratio",
+            "Fit inside square — letterbox/pillarbox, image fully visible"
+          ],
+          "description": "How thumbnails are fitted in the panel"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.80.0",
+    "@types/node": "^18.0.0",
+    "typescript": "^5.3.0"
+  }
+}
