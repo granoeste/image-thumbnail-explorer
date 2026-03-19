@@ -50,11 +50,26 @@ export class FolderTreeProvider implements vscode.TreeDataProvider<FolderItem> {
   }
 
   async getChildren(element?: FolderItem): Promise<FolderItem[]> {
-    const dirPath = element ? element.fullPath : this._rootPath;
-    if (!dirPath) {
+    if (!this._rootPath) {
       return [];
     }
 
+    // Top level: show workspace root as first item, then its subdirectories
+    if (!element) {
+      const rootItem = new FolderItem(
+        path.basename(this._rootPath),
+        this._rootPath,
+        vscode.TreeItemCollapsibleState.None
+      );
+      rootItem.iconPath = new vscode.ThemeIcon('root-folder');
+      const children = await this._getSubfolders(this._rootPath);
+      return [rootItem, ...children];
+    }
+
+    return this._getSubfolders(element.fullPath);
+  }
+
+  private async _getSubfolders(dirPath: string): Promise<FolderItem[]> {
     try {
       const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
       const items: FolderItem[] = [];

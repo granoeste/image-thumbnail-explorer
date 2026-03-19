@@ -69,6 +69,27 @@ You can also right-click any folder in the Explorer and select **Show Thumbnails
 | Refresh Thumbnails | Manually refresh the thumbnail grid | Toolbar button |
 | Open Thumbnails in Editor | Open the thumbnail grid in the editor area | Toolbar button |
 
+## Thumbnail Context Menu
+
+Right-click on a thumbnail to access file operations:
+
+| Menu Item | Shortcut | Description |
+|-----------|----------|-------------|
+| Open Preview | | Open the image/video in the preview panel |
+| Reveal in File Explorer | | Show the file in the OS file explorer |
+| Cut | `Ctrl+X` | Cut the file for moving |
+| Copy | `Ctrl+C` | Copy the file |
+| Copy Path | | Copy the file path to clipboard |
+| Delete File | `Delete` | Move the file to trash |
+
+Right-click on the grid background:
+
+| Menu Item | Shortcut | Description |
+|-----------|----------|-------------|
+| Open Directory in File Explorer | | Open the current folder in the OS file explorer |
+| Paste | `Ctrl+V` | Paste a cut/copied file into the current folder |
+| Undo | `Ctrl+Z` | Undo the last paste operation |
+
 ## Supported Formats
 
 ### Images
@@ -92,6 +113,16 @@ The extension automatically reads and displays metadata from supported file form
 | **EXIF** | JPEG APP1 segment | Camera, shooting, image, GPS, and other tags |
 
 All prompt and settings fields include **Copy** buttons for quick clipboard access.
+
+## Keyboard Shortcuts (Thumbnail Grid)
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+X` | Cut selected file |
+| `Ctrl+C` | Copy selected file |
+| `Ctrl+V` | Paste file into current folder |
+| `Ctrl+Z` | Undo last paste operation |
+| `Delete` | Delete selected file (move to trash) |
 
 ## Keyboard Shortcuts (Preview Panel)
 

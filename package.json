@@ -2,7 +2,7 @@
   "name": "image-thumbnail-explorer",
   "displayName": "Image Thumbnail Explorer",
   "description": "Display image and video thumbnails in the Explorer sidebar",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "granoeste",
   "engines": {
     "vscode": "^1.80.0"
@@ -53,13 +53,103 @@
         "command": "imageThumbnails.openInEditor",
         "title": "Open Thumbnails in Editor",
         "icon": "$(window)"
+      },
+      {
+        "command": "imageThumbnails.openPreview",
+        "title": "Open Preview"
+      },
+      {
+        "command": "imageThumbnails.revealInExplorer",
+        "title": "Reveal in File Explorer"
+      },
+      {
+        "command": "imageThumbnails.copyPath",
+        "title": "Copy Path"
+      },
+      {
+        "command": "imageThumbnails.cutFile",
+        "title": "Cut"
+      },
+      {
+        "command": "imageThumbnails.copyFile",
+        "title": "Copy"
+      },
+      {
+        "command": "imageThumbnails.pasteFile",
+        "title": "Paste"
+      },
+      {
+        "command": "imageThumbnails.deleteFile",
+        "title": "Delete File"
+      },
+      {
+        "command": "imageThumbnails.undo",
+        "title": "Undo"
+      },
+      {
+        "command": "imageThumbnails.revealDirInExplorer",
+        "title": "Open Directory in File Explorer"
       }
+    ],
+    "keybindings": [
+      { "command": "imageThumbnails.cutFile", "key": "ctrl+x", "when": "focusedView == 'imageThumbnails.panel'" },
+      { "command": "imageThumbnails.copyFile", "key": "ctrl+c", "when": "focusedView == 'imageThumbnails.panel'" },
+      { "command": "imageThumbnails.pasteFile", "key": "ctrl+v", "when": "focusedView == 'imageThumbnails.panel'" },
+      { "command": "imageThumbnails.undo", "key": "ctrl+z", "when": "focusedView == 'imageThumbnails.panel'" },
+      { "command": "imageThumbnails.deleteFile", "key": "delete", "when": "focusedView == 'imageThumbnails.panel'" }
     ],
     "menus": {
       "explorer/context": [
         {
           "command": "imageThumbnails.showFolder",
           "group": "navigation"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "imageThumbnails.openPreview",
+          "when": "webviewSection == 'thumbnail'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "imageThumbnails.revealInExplorer",
+          "when": "webviewSection == 'thumbnail'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "imageThumbnails.cutFile",
+          "when": "webviewSection == 'thumbnail'",
+          "group": "9_cutcopypaste@1"
+        },
+        {
+          "command": "imageThumbnails.copyFile",
+          "when": "webviewSection == 'thumbnail'",
+          "group": "9_cutcopypaste@2"
+        },
+        {
+          "command": "imageThumbnails.copyPath",
+          "when": "webviewSection == 'thumbnail'",
+          "group": "9_cutcopypaste@3"
+        },
+        {
+          "command": "imageThumbnails.revealDirInExplorer",
+          "when": "webviewSection == 'grid'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "imageThumbnails.pasteFile",
+          "when": "webviewSection == 'grid'",
+          "group": "9_cutcopypaste@1"
+        },
+        {
+          "command": "imageThumbnails.undo",
+          "when": "webviewSection == 'grid'",
+          "group": "9_cutcopypaste@2"
+        },
+        {
+          "command": "imageThumbnails.deleteFile",
+          "when": "webviewSection == 'thumbnail'",
+          "group": "z_delete"
         }
       ],
       "view/title": [

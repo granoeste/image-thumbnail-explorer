@@ -31,8 +31,14 @@ export function renderThumbnail(webview: vscode.Webview, file: MediaFile, size: 
   const escapedName = escapeHtml(shortName);
   const escapedPath = escapeHtml(file.fullPath);
 
+  const context = escapeHtml(JSON.stringify({
+    webviewSection: 'thumbnail',
+    filePath: file.fullPath,
+    preventDefaultContextMenuItems: true,
+  }));
+
   if (file.type === 'video') {
-    return `<div class="thumb" data-path="${escapedPath}" title="${escapeHtml(file.name)}">
+    return `<div class="thumb" data-path="${escapedPath}" data-vscode-context="${context}" title="${escapeHtml(file.name)}">
         <div class="thumb-inner">
           <video src="${fileUri}" muted preload="metadata"></video>
           <span class="badge">VIDEO</span>
@@ -41,7 +47,7 @@ export function renderThumbnail(webview: vscode.Webview, file: MediaFile, size: 
       </div>`;
   }
 
-  return `<div class="thumb" data-path="${escapedPath}" title="${escapeHtml(file.name)}">
+  return `<div class="thumb" data-path="${escapedPath}" data-vscode-context="${context}" title="${escapeHtml(file.name)}">
       <div class="thumb-inner">
         <img src="${fileUri}" loading="lazy" alt="${escapedName}">
       </div>
@@ -201,7 +207,7 @@ export function generateThumbnailGridHtml(
     <select id="fitSelect">${fitOptions}</select>
   </div>
   <div class="dir-label" title="${escapeHtml(currentDir || '')}">${escapeHtml(dirLabel)}</div>
-  <div class="grid">
+  <div class="grid" data-vscode-context="${escapeHtml(JSON.stringify({ webviewSection: 'grid', preventDefaultContextMenuItems: true }))}">
     ${thumbnailsHtml}
   </div>
   <script nonce="${nonce}">
@@ -233,6 +239,33 @@ export function generateThumbnailGridHtml(
       const msg = e.data;
       if (msg.command === 'selectFile') {
         selectThumb(msg.filePath);
+      }
+    });
+    // Keyboard shortcuts: Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+Z, Delete
+    function getSelectedPath() {
+      const sel = document.querySelector('.thumb.selected');
+      return sel ? sel.dataset.path : null;
+    }
+    document.addEventListener('keydown', (e) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key === 'x') {
+        const p = getSelectedPath();
+        if (p) { vscode.postMessage({ command: 'cutFile', filePath: p }); }
+        e.preventDefault();
+      } else if (ctrl && e.key === 'c') {
+        const p = getSelectedPath();
+        if (p) { vscode.postMessage({ command: 'copyFile', filePath: p }); }
+        e.preventDefault();
+      } else if (ctrl && e.key === 'v') {
+        vscode.postMessage({ command: 'pasteFile' });
+        e.preventDefault();
+      } else if (ctrl && e.key === 'z') {
+        vscode.postMessage({ command: 'undo' });
+        e.preventDefault();
+      } else if (e.key === 'Delete') {
+        const p = getSelectedPath();
+        if (p) { vscode.postMessage({ command: 'deleteFile', filePath: p }); }
+        e.preventDefault();
       }
     });
   </script>

@@ -39,6 +39,16 @@ export class ThumbnailProvider implements vscode.WebviewViewProvider {
         vscode.workspace.getConfiguration('imageThumbnails').update(
           message.key, message.value, vscode.ConfigurationTarget.Global
         );
+      } else if (message.command === 'cutFile') {
+        vscode.commands.executeCommand('imageThumbnails.cutFile', { filePath: message.filePath });
+      } else if (message.command === 'copyFile') {
+        vscode.commands.executeCommand('imageThumbnails.copyFile', { filePath: message.filePath });
+      } else if (message.command === 'pasteFile') {
+        vscode.commands.executeCommand('imageThumbnails.pasteFile');
+      } else if (message.command === 'deleteFile') {
+        vscode.commands.executeCommand('imageThumbnails.deleteFile', { filePath: message.filePath });
+      } else if (message.command === 'undo') {
+        vscode.commands.executeCommand('imageThumbnails.undo');
       }
     });
 

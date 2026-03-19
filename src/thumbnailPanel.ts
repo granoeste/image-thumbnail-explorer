@@ -90,6 +90,16 @@ export class ThumbnailPanel {
           vscode.workspace.getConfiguration('imageThumbnails').update(
             msg.key, msg.value, vscode.ConfigurationTarget.Global
           );
+        } else if (msg.command === 'cutFile') {
+          vscode.commands.executeCommand('imageThumbnails.cutFile', { filePath: msg.filePath });
+        } else if (msg.command === 'copyFile') {
+          vscode.commands.executeCommand('imageThumbnails.copyFile', { filePath: msg.filePath });
+        } else if (msg.command === 'pasteFile') {
+          vscode.commands.executeCommand('imageThumbnails.pasteFile');
+        } else if (msg.command === 'deleteFile') {
+          vscode.commands.executeCommand('imageThumbnails.deleteFile', { filePath: msg.filePath });
+        } else if (msg.command === 'undo') {
+          vscode.commands.executeCommand('imageThumbnails.undo');
         }
       },
       null,

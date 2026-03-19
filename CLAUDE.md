@@ -3,7 +3,7 @@
 ## Overview
 
 VS Code拡張機能。Explorer サイドバーで画像・動画のサムネイルをグリッド表示する。
-現在のバージョン: **1.0.0** / VS Code `^1.80.0` 必須。
+現在のバージョン: **1.1.0** / VS Code `^1.80.0` 必須。
 
 ## Project Structure
 
@@ -81,6 +81,15 @@ npx vsce package   # .vsix 生成
 | `imageThumbnails.refresh` | サムネイル手動リフレッシュ | ツールバーボタン |
 | `imageThumbnails.openInEditor` | エディタ領域でサムネイル表示 | ツールバーボタン |
 | `imageThumbnails.treeSelectFolder` | ツリー選択時の内部コマンド | ツリーアイテムクリック |
+| `imageThumbnails.openPreview` | サムネイルのプレビュー表示 | サムネイル右クリックメニュー |
+| `imageThumbnails.revealInExplorer` | OSファイルエクスプローラーで表示 | サムネイル右クリックメニュー |
+| `imageThumbnails.revealDirInExplorer` | ディレクトリをOSで開く | グリッド背景右クリックメニュー |
+| `imageThumbnails.cutFile` | ファイル切り取り | サムネイル右クリック / `Ctrl+X` |
+| `imageThumbnails.copyFile` | ファイルコピー | サムネイル右クリック / `Ctrl+C` |
+| `imageThumbnails.copyPath` | ファイルパスコピー | サムネイル右クリックメニュー |
+| `imageThumbnails.pasteFile` | ファイル貼り付け | グリッド背景右クリック / `Ctrl+V` |
+| `imageThumbnails.deleteFile` | ファイル削除（ごみ箱） | サムネイル右クリック / `Delete` |
+| `imageThumbnails.undo` | 直前の貼り付けを元に戻す | グリッド背景右クリック / `Ctrl+Z` |
 
 ## Code Conventions
 
@@ -130,6 +139,22 @@ npx vsce package   # .vsix 生成
 - クリップボードコピーは `vscode.postMessage` → Extension 側で `vscode.env.clipboard` を使用
 - `preserveFocus: true` でプレビューパネルのフォーカスを奪わない
 - ファイル先頭 64KB のみ読み取り
+
+## Thumbnail Context Menu & File Operations
+
+- `data-vscode-context` 属性でネイティブ webview コンテキストメニューを実装
+- サムネイル要素に `webviewSection: 'thumbnail'` + `filePath`、グリッド背景に `webviewSection: 'grid'` を設定
+- `package.json` の `menus > webview/context` で `when` 句による出し分け
+- `keybindings` セクションで `focusedView == 'imageThumbnails.panel'` スコープのショートカットを登録（メニューにキー表示）
+- Webview 内の JS でも `keydown` をハンドリングし、postMessage → Extension 側コマンド実行
+- Delete は `useTrash: true` でごみ箱に移動
+- Undo スタック（`UndoEntry[]`）で paste 操作の巻き戻しを管理（copy → ごみ箱削除、move → 移動戻し）
+- 内部クリップボード（`clipboardFile`）で cut/copy 状態を管理
+
+## Folder Tree
+
+- `getChildren(undefined)` でワークスペースルートアイテム（`root-folder` アイコン、`None` 状態）をトップに表示
+- サブフォルダは `_getSubfolders()` に分離
 
 ## Key Implementation Notes
 
