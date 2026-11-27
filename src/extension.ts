@@ -4,6 +4,8 @@ import { ThumbnailProvider } from './thumbnailProvider';
 import { ThumbnailPanel } from './thumbnailPanel';
 import { FolderTreeProvider, FolderItem } from './folderTreeProvider';
 import { PreviewPanel } from './previewPanel';
+import { MetadataViewProvider } from './metadataViewProvider';
+import { isMediaFile } from './mediaUtils';
 
 // Internal clipboard for cut/copy operations
 let clipboardFile: { filePath: string; operation: 'cut' | 'copy' } | undefined;
@@ -27,11 +29,38 @@ export function activate(context: vscode.ExtensionContext) {
     )
   );
 
-  // Sync thumbnail selection when preview navigates
+  // Register metadata view (secondary sidebar)
+  // サイドバー表示中はプレビューの Info（エディタ側メタデータパネル）をオフにする
+  const metadataViewProvider = new MetadataViewProvider((visible) =>
+    PreviewPanel.setMetadataSidebarVisible(visible)
+  );
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider(
+      MetadataViewProvider.viewType,
+      metadataViewProvider,
+      { webviewOptions: { retainContextWhenHidden: false } }
+    )
+  );
+
+  // Sync thumbnail selection + metadata view when preview navigates
   PreviewPanel.onDidNavigate((filePath) => {
     thumbnailProvider.selectFile(filePath);
     ThumbnailPanel.selectFile(filePath);
+    metadataViewProvider.showFile(filePath);
   });
+
+  // Metadata view follows images opened in regular editor tabs as well
+  const syncMetadataWithActiveTab = () => {
+    const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input as { uri?: vscode.Uri } | undefined;
+    const uri = input?.uri;
+    if (uri && uri.scheme === 'file' && isMediaFile(path.extname(uri.fsPath))) {
+      metadataViewProvider.showFile(uri.fsPath);
+    }
+  };
+  context.subscriptions.push(
+    vscode.window.tabGroups.onDidChangeTabGroups(syncMetadataWithActiveTab),
+    vscode.window.tabGroups.onDidChangeTabs(syncMetadataWithActiveTab),
+  );
 
   // Register folder tree with callback to update thumbnails
   const folderTreeProvider = new FolderTreeProvider((dirPath) => {

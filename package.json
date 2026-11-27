@@ -2,7 +2,7 @@
   "name": "image-thumbnail-explorer",
   "displayName": "Image Thumbnail Explorer",
   "description": "Display image and video thumbnails in the Explorer sidebar",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "publisher": "granoeste",
   "engines": {
     "vscode": "^1.80.0"
@@ -24,6 +24,13 @@
           "title": "Thumbnails",
           "icon": "$(file-media)"
         }
+      ],
+      "secondarySidebar": [
+        {
+          "id": "imageThumbnailsMetadata",
+          "title": "Image Metadata",
+          "icon": "$(info)"
+        }
       ]
     },
     "views": {
@@ -36,6 +43,13 @@
           "type": "webview",
           "id": "imageThumbnails.panel",
           "name": "Preview"
+        }
+      ],
+      "imageThumbnailsMetadata": [
+        {
+          "type": "webview",
+          "id": "imageThumbnails.metadataView",
+          "name": "Metadata"
         }
       ]
     },

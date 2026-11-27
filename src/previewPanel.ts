@@ -19,7 +19,35 @@ export class PreviewPanel {
   private _files: MediaFile[] = [];
   private _currentIndex = 0;
   private _metadataVisible = true;
+  /** サイドバー表示で Info を自動オフにした場合、サイドバー非表示時に Info を戻すか */
+  private _restoreMetadata = false;
   private _disposables: vscode.Disposable[] = [];
+  /** セカンダリサイドバーのメタデータビューが表示中か */
+  private static _metadataSidebarVisible = false;
+
+  /**
+   * セカンダリサイドバーのメタデータビューの表示状態を通知する。
+   * 表示中は Info（エディタ側メタデータパネル）をオフにし、非表示になったら元に戻す。
+   */
+  public static setMetadataSidebarVisible(visible: boolean): void {
+    if (PreviewPanel._metadataSidebarVisible === visible) {
+      return;
+    }
+    PreviewPanel._metadataSidebarVisible = visible;
+    const inst = PreviewPanel._instance;
+    if (!inst) {
+      return;
+    }
+    if (visible) {
+      inst._restoreMetadata = inst._metadataVisible;
+      if (inst._metadataVisible) {
+        inst._setMetadataVisible(false);
+      }
+    } else if (inst._restoreMetadata) {
+      inst._restoreMetadata = false;
+      inst._setMetadataVisible(true);
+    }
+  }
 
   /** Register a callback invoked whenever the previewed file changes */
   public static onDidNavigate(callback: (filePath: string) => void): void {
@@ -68,6 +96,12 @@ export class PreviewPanel {
     this._files = files;
     this._currentIndex = index;
 
+    // サイドバーにメタデータ表示中なら Info はオフで開始（非表示になったらオンに戻す）
+    if (PreviewPanel._metadataSidebarVisible) {
+      this._metadataVisible = false;
+      this._restoreMetadata = true;
+    }
+
     this._panel.onDidDispose(() => this._dispose(), null, this._disposables);
 
     this._panel.webview.onDidReceiveMessage(
@@ -83,12 +117,9 @@ export class PreviewPanel {
             );
             break;
           case 'toggleMetadata':
-            this._metadataVisible = !this._metadataVisible;
-            if (this._metadataVisible) {
-              MetadataPanel.show(this._files[this._currentIndex].fullPath);
-            } else {
-              MetadataPanel.hide();
-            }
+            // ユーザーの明示的な操作を優先（サイドバー連動の自動復元は行わない）
+            this._restoreMetadata = false;
+            this._setMetadataVisible(!this._metadataVisible);
             break;
         }
       },
@@ -97,6 +128,16 @@ export class PreviewPanel {
     );
 
     this._update();
+  }
+
+  private _setMetadataVisible(visible: boolean): void {
+    this._metadataVisible = visible;
+    if (visible) {
+      MetadataPanel.show(this._files[this._currentIndex].fullPath);
+    } else {
+      MetadataPanel.hide();
+    }
+    this._panel.webview.postMessage({ command: 'setMetadataActive', active: visible });
   }
 
   private _navigate(delta: number): void {
@@ -499,6 +540,13 @@ export class PreviewPanel {
     metadataBtn.addEventListener('click', () => {
       metadataBtn.classList.toggle('active');
       vscode.postMessage({ command: 'toggleMetadata' });
+    });
+    // Extension 側からの Info 状態同期（サイドバー表示に連動）
+    window.addEventListener('message', (e) => {
+      const msg = e.data;
+      if (msg && msg.command === 'setMetadataActive') {
+        metadataBtn.classList.toggle('active', !!msg.active);
+      }
     });
 
     // ── Scroll on bottom bar for navigation ──

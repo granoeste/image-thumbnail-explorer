@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import * as path from "path";
-import { readPngMetadata } from "./pngReader";
+import { readPngMetadata, readPngSize } from "./pngReader";
 import { parseSDParameters, SDMetadata } from "./metadataParser";
 import { parseComfyUIPrompt, ComfyUIMetadata, ComfyUINodeInfo } from "./comfyuiParser";
 import { readExifData, ExifData } from "./exifReader";
@@ -23,7 +23,7 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-type MetadataInfo =
+export type MetadataInfo =
   | { kind: "sd"; data: SDMetadata }
   | { kind: "comfyui"; data: ComfyUIMetadata }
   | { kind: "exif"; data: ExifData }
@@ -156,6 +156,50 @@ export class MetadataPanel {
     MetadataPanel._instance._render(filePath, info);
   }
 
+  /**
+   * ファイルからメタデータを読み取る（PNG: SD / ComfyUI、JPEG: EXIF）。
+   */
+  public static async readMetadata(filePath: string): Promise<MetadataInfo> {
+    return MetadataPanel._readMetadata(filePath, path.extname(filePath).toLowerCase());
+  }
+
+  /**
+   * メタデータ表示用の HTML とタイトルを生成する（エディタパネル / サイドバー共通）。
+   */
+  public static buildHtml(filePath: string, info: MetadataInfo): { title: string; html: string } {
+    const fileName = path.basename(filePath);
+    switch (info.kind) {
+      case "sd":
+        return { title: `SD: ${fileName}`, html: MetadataPanel._sdHtml(fileName, info.data) };
+      case "comfyui":
+        return { title: `ComfyUI: ${fileName}`, html: MetadataPanel._comfyuiHtml(fileName, info.data) };
+      case "exif":
+        return { title: `EXIF: ${fileName}`, html: MetadataPanel._exifHtml(fileName, info.data) };
+      case "none":
+        return { title: `Info: ${fileName}`, html: MetadataPanel._emptyHtml() };
+    }
+  }
+
+  /**
+   * Webview からのメッセージ処理（コピー / エクスポート）。エディタパネル / サイドバー共通。
+   */
+  public static handleMessage(
+    msg: any,
+    comfyui: { filePath: string; data: ComfyUIMetadata } | undefined,
+  ): void {
+    if (msg.type === "info") {
+      vscode.window.showInformationMessage(msg.text);
+    } else if (msg.type === "copy") {
+      vscode.env.clipboard.writeText(msg.text).then(() => {
+        vscode.window.showInformationMessage("Copied to clipboard!");
+      });
+    } else if (msg.type === "export") {
+      if (comfyui && (msg.kind === "workflow" || msg.kind === "api")) {
+        exportComfyUIJson(comfyui.filePath, msg.kind, comfyui.data);
+      }
+    }
+  }
+
   private static async _readMetadata(
     filePath: string,
     ext: string,
@@ -171,9 +215,10 @@ export class MetadataPanel {
         const prompt = chunks.get("prompt") || "";
         const workflow = chunks.get("workflow") || "";
         if (prompt || workflow) {
+          const imageSize = await readPngSize(filePath).catch(() => undefined);
           return {
             kind: "comfyui",
-            data: parseComfyUIPrompt(prompt, workflow),
+            data: parseComfyUIPrompt(prompt, workflow, imageSize),
           };
         }
       } catch {
@@ -202,53 +247,23 @@ export class MetadataPanel {
     this._panel.onDidDispose(() => this._dispose(), null, this._disposables);
 
     this._panel.webview.onDidReceiveMessage(
-      (msg) => {
-        if (msg.type === "info") {
-          vscode.window.showInformationMessage(msg.text);
-        } else if (msg.type === "copy") {
-          vscode.env.clipboard.writeText(msg.text).then(() => {
-            vscode.window.showInformationMessage("Copied to clipboard!");
-          });
-        } else if (msg.type === "export") {
-          if (this._currentComfyUI && (msg.kind === "workflow" || msg.kind === "api")) {
-            const { filePath, data } = this._currentComfyUI;
-            exportComfyUIJson(filePath, msg.kind, data);
-          }
-        }
-      },
+      (msg) => MetadataPanel.handleMessage(msg, this._currentComfyUI),
       null,
       this._disposables,
     );
   }
 
   private _render(filePath: string, info: MetadataInfo): void {
-    const fileName = path.basename(filePath);
     this._currentComfyUI =
       info.kind === "comfyui" ? { filePath, data: info.data } : undefined;
-
-    switch (info.kind) {
-      case "sd":
-        this._panel.title = `SD: ${fileName}`;
-        this._panel.webview.html = this._sdHtml(fileName, info.data);
-        break;
-      case "comfyui":
-        this._panel.title = `ComfyUI: ${fileName}`;
-        this._panel.webview.html = this._comfyuiHtml(fileName, info.data);
-        break;
-      case "exif":
-        this._panel.title = `EXIF: ${fileName}`;
-        this._panel.webview.html = this._exifHtml(fileName, info.data);
-        break;
-      case "none":
-        this._panel.title = `Info: ${fileName}`;
-        this._panel.webview.html = this._emptyHtml();
-        break;
-    }
+    const { title, html } = MetadataPanel.buildHtml(filePath, info);
+    this._panel.title = title;
+    this._panel.webview.html = html;
   }
 
   // ── SD Metadata HTML ──
 
-  private _sdHtml(fileName: string, metadata: SDMetadata): string {
+  private static _sdHtml(fileName: string, metadata: SDMetadata): string {
     const nonce = getNonce();
     const settingsRows = Object.entries(metadata.settings)
       .map(
@@ -264,7 +279,7 @@ export class MetadataPanel {
 <meta http-equiv="Content-Security-Policy"
   content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-${this._commonStyles()}
+${MetadataPanel._commonStyles()}
 </head>
 <body>
   <div class="file-name">${escapeHtml(fileName)}</div>
@@ -305,14 +320,14 @@ ${this._commonStyles()}
     <div class="prompt-block" id="raw">${escapeHtml(metadata.raw)}</div>
   </details>
 
-  ${this._copyScript(nonce)}
+  ${MetadataPanel._copyScript(nonce)}
 </body>
 </html>`;
   }
 
   // ── ComfyUI HTML ──
 
-  private _comfyuiHtml(fileName: string, metadata: ComfyUIMetadata): string {
+  private static _comfyuiHtml(fileName: string, metadata: ComfyUIMetadata): string {
     const nonce = getNonce();
     const settingsRows = Object.entries(metadata.settings)
       .map(
@@ -333,7 +348,7 @@ ${this._commonStyles()}
 <meta http-equiv="Content-Security-Policy"
   content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-${this._commonStyles()}
+${MetadataPanel._commonStyles()}
 </head>
 <body>
   <div class="file-name">${escapeHtml(fileName)}</div>
@@ -406,14 +421,14 @@ ${this._commonStyles()}
       : ""
   }
 
-  ${this._copyScript(nonce)}
+  ${MetadataPanel._copyScript(nonce)}
 </body>
 </html>`;
   }
 
   // ── EXIF HTML ──
 
-  private _exifHtml(fileName: string, exif: ExifData): string {
+  private static _exifHtml(fileName: string, exif: ExifData): string {
     // Group EXIF tags into categories
     const camera: [string, string][] = [];
     const shooting: [string, string][] = [];
@@ -478,7 +493,7 @@ ${this._commonStyles()}
       rows
         .map(
           ([k, v]) =>
-            `<tr><td class="key">${escapeHtml(this._formatExifLabel(k))}</td><td class="value">${escapeHtml(v)}</td><td class="copy-cell"><button class="copy-row-btn" data-copy="${escapeHtml(v)}" title="Copy ${escapeHtml(this._formatExifLabel(k))}">Copy</button></td></tr>`,
+            `<tr><td class="key">${escapeHtml(MetadataPanel._formatExifLabel(k))}</td><td class="value">${escapeHtml(v)}</td><td class="copy-cell"><button class="copy-row-btn" data-copy="${escapeHtml(v)}" title="Copy ${escapeHtml(MetadataPanel._formatExifLabel(k))}">Copy</button></td></tr>`,
         )
         .join("\n");
 
@@ -507,18 +522,18 @@ ${this._commonStyles()}
 <meta http-equiv="Content-Security-Policy"
   content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-${this._commonStyles()}
+${MetadataPanel._commonStyles()}
 </head>
 <body>
   <div class="file-name">${escapeHtml(fileName)}</div>
   <span class="badge exif">EXIF</span>
   ${sections.join("\n")}
-  ${this._copyScript(nonce)}
+  ${MetadataPanel._copyScript(nonce)}
 </body>
 </html>`;
   }
 
-  private _formatExifLabel(key: string): string {
+  private static _formatExifLabel(key: string): string {
     const labels: Record<string, string> = {
       Make: "Make",
       Model: "Model",
@@ -559,7 +574,12 @@ ${this._commonStyles()}
 
   // ── Empty / No metadata ──
 
-  private _emptyHtml(): string {
+  /** メッセージのみのプレースホルダー HTML */
+  public static placeholderHtml(message: string): string {
+    return MetadataPanel._emptyHtml(message);
+  }
+
+  private static _emptyHtml(message: string = "No metadata found"): string {
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -579,14 +599,14 @@ ${this._commonStyles()}
 </style>
 </head>
 <body>
-  <p>No metadata found</p>
+  <p>${escapeHtml(message)}</p>
 </body>
 </html>`;
   }
 
   // ── Shared script ──
 
-  private _copyScript(nonce: string): string {
+  private static _copyScript(nonce: string): string {
     return `<script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     // Copy by element id (for prompt blocks)
@@ -615,7 +635,7 @@ ${this._commonStyles()}
 
   // ── Shared styles ──
 
-  private _commonStyles(): string {
+  private static _commonStyles(): string {
     return `<style>
   body {
     font-family: var(--vscode-font-family);

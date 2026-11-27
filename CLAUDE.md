@@ -3,7 +3,7 @@
 ## Overview
 
 VS Code拡張機能。Explorer サイドバーで画像・動画のサムネイルをグリッド表示する。
-現在のバージョン: **1.1.0** / VS Code `^1.80.0` 必須。
+現在のバージョン: **1.2.0** / VS Code `^1.80.0` 必須。
 
 ## Project Structure
 
@@ -16,10 +16,11 @@ src/
 ├── thumbnailPanel.ts     # エディタ領域のサムネイルWebView (WebviewPanel, openInEditor)
 ├── thumbnailHtml.ts      # サムネイルグリッドの HTML/CSS/JS 生成 (共通ロジック)
 ├── previewPanel.ts       # カスタムプレビューパネル (ズーム・パン・ナビゲーション)
-├── metadataPanel.ts      # メタデータ表示パネル (SD / ComfyUI / EXIF 対応)
+├── metadataPanel.ts      # メタデータ表示パネル (SD / ComfyUI / EXIF 対応) + HTML 生成 (共通)
+├── metadataViewProvider.ts # セカンダリサイドバーのメタデータ表示 (WebviewViewProvider)
 ├── metadataParser.ts     # SD メタデータ文字列パース (A1111 形式)
 ├── comfyuiParser.ts      # ComfyUI ノードグラフ JSON パース (プロンプト・設定抽出)
-├── pngReader.ts          # PNG バイナリ解析 (tEXt チャンク読み取り)
+├── pngReader.ts          # PNG バイナリ解析 (tEXt チャンク読み取り, IHDR 画像サイズ)
 └── exifReader.ts         # JPEG EXIF バイナリ解析 (IFD0/ExifSubIFD/GPS タグ)
 out/                      # コンパイル済みJS + sourcemap
 *.vsix                    # パッケージ済みリリース
@@ -44,6 +45,7 @@ npx vsce package   # .vsix 生成
 - `FolderTreeProvider` — `TreeDataProvider<FolderItem>` 実装。メディアを含むフォルダをツリー表示
 - `PreviewPanel` — `WebviewPanel` 実装。画像/動画プレビュー（シングルトン）
 - `MetadataPanel` — `WebviewPanel` 実装。メタデータ表示（シングルトン、ViewColumn.Two）
+- `MetadataViewProvider` — `WebviewViewProvider` 実装。セカンダリサイドバー（右サイド）のメタデータ表示
 
 ### サムネイル選択同期
 - `PreviewPanel.onDidNavigate()` コールバックで、プレビューのナビゲーション時にサムネイルグリッドの選択を同期
@@ -130,7 +132,7 @@ npx vsce package   # .vsix 生成
 
 ### 表示内容
 - **SD**: Positive/Negative Prompt（コピーボタン付き）、Generation Settings（行コピー付き）、Raw Metadata
-- **ComfyUI**: Positive/Negative Prompt（コピーボタン付き）、Generation Settings（行コピー付き）、Raw Prompt JSON、Raw Workflow JSON
+- **ComfyUI**: Export ボタン（Workflow / API Prompt を JSON 保存）、Positive/Negative Prompt（コピーボタン付き）、Generation Settings（行コピー付き）、Workflow Nodes（全ノードを依存順に表示）、Raw Prompt JSON、Raw Workflow JSON
 - **EXIF**: Camera / Shooting / Image / GPS / Other カテゴリ別テーブル（行コピー付き）
 
 ### 動作仕様
@@ -138,7 +140,15 @@ npx vsce package   # .vsix 生成
 - JPEG: EXIF APP1 セグメントを解析
 - クリップボードコピーは `vscode.postMessage` → Extension 側で `vscode.env.clipboard` を使用
 - `preserveFocus: true` でプレビューパネルのフォーカスを奪わない
-- ファイル先頭 64KB のみ読み取り
+- ファイル先頭 64KB を読み取り、IDAT に到達しなければ最大 8MB まで再読み取り
+- HTML 生成 (`MetadataPanel.buildHtml`) とメッセージ処理 (`MetadataPanel.handleMessage`) はエディタパネル / サイドバーで共通
+
+### セカンダリサイドバー表示 (`MetadataViewProvider`)
+- `viewsContainers.secondarySidebar` に `imageThumbnailsMetadata` コンテナ、`imageThumbnails.metadataView` ビューを登録
+- プレビューのナビゲーション (`onDidNavigate`、サムネイルクリック時も含む)、アクティブタブの画像に追従
+- 非表示中はファイルパスだけ記録し、表示されたときに再描画（無駄な読み取りを避ける）
+- サイドバー表示中はプレビューの Info をオフ（エディタ側パネルを閉じる）、非表示になると元の状態に戻す（`PreviewPanel.setMetadataSidebarVisible`）
+- サイドバー表示中でも Info ボタン / `i` キーで手動オンは可能（手動操作後は自動復元しない）
 
 ## Thumbnail Context Menu & File Operations
 

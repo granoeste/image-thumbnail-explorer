@@ -8,6 +8,8 @@ A VS Code extension that displays image and video thumbnails in a grid layout wi
 - **Folder Tree Navigation** — Automatically detects folders containing media files and displays them as a navigable tree
 - **Preview Panel** — Custom image/video preview with zoom, pan, and keyboard navigation
 - **Metadata Panel** — View Stable Diffusion (A1111), ComfyUI, and EXIF metadata alongside your preview
+- **Sidebar Metadata View** — Show metadata in the Secondary Side Bar (right side) so the preview keeps the full editor area
+- **ComfyUI Workflow Export** — Save the workflow (UI format) or API prompt as JSON, and inspect every node in the graph
 - **Keyboard Shortcuts** — Navigate, zoom, and control the preview entirely from the keyboard
 - **Theme Integration** — Seamlessly adapts to your VS Code color theme
 
@@ -42,6 +44,7 @@ Then install the generated `.vsix` file as described above.
 3. Select a folder from the **Folders** tree to display its thumbnails.
 4. Click a thumbnail to open the **Preview Panel** with full zoom/pan support.
 5. Metadata (if available) is automatically displayed in an adjacent panel.
+6. To keep the preview full-width, open the **Image Metadata** view in the Secondary Side Bar (**View → Appearance → Secondary Side Bar**). While it is visible, the adjacent metadata panel is turned off automatically.
 
 You can also right-click any folder in the Explorer and select **Show Thumbnails for This Folder**.
 
@@ -109,10 +112,12 @@ The extension automatically reads and displays metadata from supported file form
 | Format | Source | Content |
 |--------|--------|---------|
 | **Stable Diffusion (A1111)** | PNG `tEXt` chunk (`parameters`) | Positive/Negative prompts, generation settings |
-| **ComfyUI** | PNG `tEXt` chunk (`prompt` / `workflow`) | Node graph prompts, settings, raw JSON |
+| **ComfyUI** | PNG `tEXt` chunk (`prompt` / `workflow`) | Node graph prompts, settings, workflow nodes, raw JSON, JSON export |
 | **EXIF** | JPEG APP1 segment | Camera, shooting, image, GPS, and other tags |
 
 All prompt and settings fields include **Copy** buttons for quick clipboard access.
+
+For ComfyUI images, the **Export** buttons save the UI-format workflow (`.workflow.json`) or the API-format prompt (`.api.json`). Both can be loaded into ComfyUI by drag & drop.
 
 ## Keyboard Shortcuts (Thumbnail Grid)
 
