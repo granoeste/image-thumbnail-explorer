@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as path from "path";
 import { readPngMetadata } from "./pngReader";
 import { parseSDParameters, SDMetadata } from "./metadataParser";
-import { parseComfyUIPrompt, ComfyUIMetadata } from "./comfyuiParser";
+import { parseComfyUIPrompt, ComfyUIMetadata, ComfyUINodeInfo } from "./comfyuiParser";
 import { readExifData, ExifData } from "./exifReader";
 
 function getNonce(): string {
@@ -31,10 +31,106 @@ type MetadataInfo =
 
 const JPEG_EXTENSIONS = new Set([".jpg", ".jpeg"]);
 
+type ExportKind = "workflow" | "api";
+
+/** JSON 文字列を整形する（パース不可ならそのまま返す） */
+function prettyJson(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * ComfyUI の workflow (UI 形式) または prompt (API 形式) を JSON ファイルとして保存する。
+ */
+async function exportComfyUIJson(
+  imagePath: string,
+  kind: ExportKind,
+  metadata: ComfyUIMetadata,
+): Promise<void> {
+  const content = kind === "workflow" ? metadata.rawWorkflow : metadata.rawPrompt;
+  if (!content) {
+    vscode.window.showWarningMessage(
+      kind === "workflow"
+        ? "This image does not contain a ComfyUI workflow."
+        : "This image does not contain a ComfyUI API prompt.",
+    );
+    return;
+  }
+
+  const baseName = path.basename(imagePath, path.extname(imagePath));
+  const suffix = kind === "workflow" ? ".workflow.json" : ".api.json";
+  const target = await vscode.window.showSaveDialog({
+    defaultUri: vscode.Uri.file(path.join(path.dirname(imagePath), baseName + suffix)),
+    filters: { JSON: ["json"] },
+    saveLabel: kind === "workflow" ? "Export Workflow" : "Export API Prompt",
+    title: kind === "workflow" ? "Export ComfyUI Workflow" : "Export ComfyUI API Prompt",
+  });
+  if (!target) {
+    return;
+  }
+
+  try {
+    await vscode.workspace.fs.writeFile(target, Buffer.from(prettyJson(content) + "\n", "utf-8"));
+    const action = await vscode.window.showInformationMessage(
+      `Exported: ${path.basename(target.fsPath)}`,
+      "Open",
+    );
+    if (action === "Open") {
+      await vscode.window.showTextDocument(target);
+    }
+  } catch (err: any) {
+    vscode.window.showErrorMessage(`Failed to export: ${err.message}`);
+  }
+}
+
+/**
+ * ComfyUI ノードグラフ解析結果を HTML 化。
+ */
+function renderComfyUINodes(nodes: ComfyUINodeInfo[]): string {
+  if (nodes.length === 0) {
+    return "";
+  }
+  const linkCount = nodes.reduce((n, node) => n + node.links.length, 0);
+
+  const items = nodes
+    .map((node) => {
+      const params = node.params
+        .map(
+          ([k, v]) =>
+            `<tr><td class="key">${escapeHtml(k)}</td><td class="value">${escapeHtml(v)}</td><td class="copy-cell"><button class="copy-row-btn" data-copy="${escapeHtml(v)}" title="Copy ${escapeHtml(k)}">Copy</button></td></tr>`,
+        )
+        .join("");
+      const links = node.links
+        .map(
+          (l) =>
+            `<tr><td class="key">${escapeHtml(l.input)}</td><td class="value link" colspan="2">← <a href="#node-${escapeHtml(l.fromId)}">#${escapeHtml(l.fromId)} ${escapeHtml(l.fromClassType)}</a> <span class="slot">[${l.fromSlot}]</span></td></tr>`,
+        )
+        .join("");
+      const title = node.title
+        ? ` <span class="node-title">${escapeHtml(node.title)}</span>`
+        : "";
+      return `<div class="node" id="node-${escapeHtml(node.id)}">
+      <div class="node-header"><span class="node-id">#${escapeHtml(node.id)}</span> <span class="node-class">${escapeHtml(node.classType)}</span>${title}</div>
+      ${params || links ? `<table>${params}${links}</table>` : ""}
+    </div>`;
+    })
+    .join("\n");
+
+  return `<details class="nodes"${nodes.length <= 40 ? " open" : ""}>
+    <summary>Workflow Nodes (${nodes.length} nodes, ${linkCount} links)</summary>
+    <div class="nodes-list">${items}</div>
+  </details>`;
+}
+
 export class MetadataPanel {
   private static _instance: MetadataPanel | undefined;
   private readonly _panel: vscode.WebviewPanel;
   private _disposables: vscode.Disposable[] = [];
+  /** 表示中の ComfyUI メタデータ（エクスポート用） */
+  private _currentComfyUI: { filePath: string; data: ComfyUIMetadata } | undefined;
 
   public static hide(): void {
     if (MetadataPanel._instance) {
@@ -72,9 +168,9 @@ export class MetadataPanel {
         if (raw) {
           return { kind: "sd", data: parseSDParameters(raw) };
         }
-        const prompt = chunks.get("prompt");
-        if (prompt) {
-          const workflow = chunks.get("workflow") || "";
+        const prompt = chunks.get("prompt") || "";
+        const workflow = chunks.get("workflow") || "";
+        if (prompt || workflow) {
           return {
             kind: "comfyui",
             data: parseComfyUIPrompt(prompt, workflow),
@@ -113,6 +209,11 @@ export class MetadataPanel {
           vscode.env.clipboard.writeText(msg.text).then(() => {
             vscode.window.showInformationMessage("Copied to clipboard!");
           });
+        } else if (msg.type === "export") {
+          if (this._currentComfyUI && (msg.kind === "workflow" || msg.kind === "api")) {
+            const { filePath, data } = this._currentComfyUI;
+            exportComfyUIJson(filePath, msg.kind, data);
+          }
         }
       },
       null,
@@ -122,6 +223,8 @@ export class MetadataPanel {
 
   private _render(filePath: string, info: MetadataInfo): void {
     const fileName = path.basename(filePath);
+    this._currentComfyUI =
+      info.kind === "comfyui" ? { filePath, data: info.data } : undefined;
 
     switch (info.kind) {
       case "sd":
@@ -236,6 +339,24 @@ ${this._commonStyles()}
   <div class="file-name">${escapeHtml(fileName)}</div>
   <span class="badge comfyui">ComfyUI</span>
 
+  <div class="export-bar">
+    ${
+      metadata.rawWorkflow
+        ? `<button class="export-btn" data-export="workflow" title="ComfyUI にドラッグ＆ドロップで読み込める UI 形式の workflow JSON を保存">Export Workflow (.json)</button>`
+        : ""
+    }
+    ${
+      metadata.rawPrompt
+        ? `<button class="export-btn${metadata.rawWorkflow ? " secondary" : ""}" data-export="api" title="ComfyUI API 形式 (prompt) の JSON を保存。ComfyUI に読み込み、または /prompt API で実行可能">Export API Prompt (.json)</button>`
+        : ""
+    }
+  </div>
+  ${
+    metadata.rawWorkflow
+      ? ""
+      : `<div class="note">この画像には UI 形式の workflow が含まれていません。API 形式の prompt をエクスポートできます（ComfyUI にドラッグ＆ドロップで読み込み可能）。</div>`
+  }
+
   <div class="section-header">
     <h2>Positive Prompt</h2>
     <button class="copy-btn" data-copy-id="positive">Copy</button>
@@ -264,6 +385,8 @@ ${this._commonStyles()}
   `
       : ""
   }
+
+  ${renderComfyUINodes(metadata.nodes)}
 
   <details>
     <summary>Raw Prompt (JSON)</summary>
@@ -481,6 +604,12 @@ ${this._commonStyles()}
         vscode.postMessage({ type: 'copy', text: btn.dataset.copy });
       });
     });
+    // Export (ComfyUI workflow / API prompt)
+    document.querySelectorAll('[data-export]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        vscode.postMessage({ type: 'export', kind: btn.dataset.export });
+      });
+    });
   </script>`;
   }
 
@@ -614,6 +743,74 @@ ${this._commonStyles()}
   details {
     margin: 8px 0;
   }
+  .export-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 8px;
+  }
+  .export-btn {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+    border: none;
+    border-radius: 2px;
+    padding: 4px 10px;
+    cursor: pointer;
+    font-size: 0.85em;
+  }
+  .export-btn:hover {
+    background: var(--vscode-button-hoverBackground);
+  }
+  .export-btn.secondary {
+    background: var(--vscode-button-secondaryBackground);
+    color: var(--vscode-button-secondaryForeground);
+  }
+  .export-btn.secondary:hover {
+    background: var(--vscode-button-secondaryHoverBackground);
+  }
+  .note {
+    font-size: 0.85em;
+    opacity: 0.7;
+    margin-bottom: 8px;
+  }
+  .nodes-list {
+    margin-top: 6px;
+  }
+  .node {
+    border: 1px solid var(--vscode-widget-border);
+    border-radius: 3px;
+    margin: 6px 0;
+    padding: 4px 8px;
+  }
+  .node:target {
+    border-color: var(--vscode-focusBorder);
+  }
+  .node table {
+    margin: 4px 0 0;
+  }
+  .node-id {
+    font-family: var(--vscode-editor-font-family, monospace);
+    opacity: 0.6;
+  }
+  .node-class {
+    font-weight: bold;
+    color: var(--vscode-charts-orange, #ff9800);
+  }
+  .node-title {
+    opacity: 0.7;
+    font-style: italic;
+  }
+  td.link a {
+    color: var(--vscode-textLink-foreground);
+    text-decoration: none;
+  }
+  td.link a:hover {
+    text-decoration: underline;
+  }
+  .slot {
+    opacity: 0.5;
+    font-size: 0.85em;
+  }
   summary {
     cursor: pointer;
     font-weight: bold;
@@ -624,6 +821,7 @@ ${this._commonStyles()}
 
   private _dispose(): void {
     MetadataPanel._instance = undefined;
+    this._currentComfyUI = undefined;
     for (const d of this._disposables) {
       d.dispose();
     }
