@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-09
+
+### Added
+
+- MP4 metadata: ComfyUI `prompt` / `workflow` stored in the MP4 `comment` tag are shown in the metadata panel / sidebar (ComfyUI view with JSON export), together with a video info table (resolution, duration, frame rate, frames, codec)
+- MP4 files without ComfyUI metadata show the video info and metadata tags
+- JSON metadata: ComfyUI API prompt / UI workflow (converted to an API prompt for analysis) / `{prompt, workflow}` JSON and SD export JSON (`{tool, positive, negative, parameter, raw}`, badge shows the tool name) in the metadata panel / sidebar
+- File type filter (filter icon in the grid toolbar opens a drop-down with **Image / Video / JSON** check boxes, setting `imageThumbnails.fileTypes`, JSON hidden by default). The icon is highlighted while some types are hidden. JSON tiles use the same-named image / video as their thumbnail; the preview panel shows a card with **Open in Editor** for JSON
+- The sidebar metadata view follows JSON files opened in editor tabs when they contain generation metadata
+- `npm test` (Node.js built-in test runner) with tests for the MP4 and JSON readers
+
+### Changed
+
+- File creation / deletion bursts are debounced before the folder tree and grid rescan; JSON changes are ignored unless JSON is shown in the grid
+
+### Fixed
+
+- Local and development files (`.claude/`, `.opencode/`, `.DS_Store`, `tasks/`, `.ruff_cache/`, compiled tests) are excluded from the packaged `.vsix`
+
 ## [1.2.0] - 2026-11-27
 
 ### Added

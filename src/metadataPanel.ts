@@ -4,6 +4,8 @@ import { readPngMetadata, readPngSize } from "./pngReader";
 import { parseSDParameters, SDMetadata } from "./metadataParser";
 import { parseComfyUIPrompt, ComfyUIMetadata, ComfyUINodeInfo } from "./comfyuiParser";
 import { readExifData, ExifData } from "./exifReader";
+import { readMp4Metadata, extractComfyUIFromMp4Tags, Mp4Metadata, Mp4VideoInfo } from "./mp4Reader";
+import { readJsonMetadata } from "./jsonMetadataReader";
 
 function getNonce(): string {
   let text = "";
@@ -24,12 +26,19 @@ function escapeHtml(text: string): string {
 }
 
 export type MetadataInfo =
-  | { kind: "sd"; data: SDMetadata }
-  | { kind: "comfyui"; data: ComfyUIMetadata }
+  /** badge: 生成ツール名（JSON エクスポートの tool。省略時は "SD Metadata"） */
+  | { kind: "sd"; data: SDMetadata; badge?: string }
+  /** note: 表示上の注記（UI 形式 workflow から変換した場合など） */
+  | { kind: "comfyui"; data: ComfyUIMetadata; video?: Mp4VideoInfo; note?: string }
   | { kind: "exif"; data: ExifData }
+  | { kind: "video"; data: Mp4Metadata }
   | { kind: "none" };
 
 const JPEG_EXTENSIONS = new Set([".jpg", ".jpeg"]);
+/** メタデータ (comment タグ等) を読む動画形式 */
+const MP4_EXTENSIONS = new Set([".mp4"]);
+const WORKFLOW_CONVERTED_NOTE =
+  "UI 形式の workflow から解析しました（API 形式への変換は推定のため、API Prompt の表示・エクスポートはありません）。";
 
 type ExportKind = "workflow" | "api";
 
@@ -54,8 +63,8 @@ async function exportComfyUIJson(
   if (!content) {
     vscode.window.showWarningMessage(
       kind === "workflow"
-        ? "This image does not contain a ComfyUI workflow."
-        : "This image does not contain a ComfyUI API prompt.",
+        ? "This file does not contain a ComfyUI workflow."
+        : "This file does not contain a ComfyUI API prompt.",
     );
     return;
   }
@@ -84,6 +93,29 @@ async function exportComfyUIJson(
   } catch (err: any) {
     vscode.window.showErrorMessage(`Failed to export: ${err.message}`);
   }
+}
+
+/** キー・値テーブルの行（行コピーボタン付き） */
+function renderRows(entries: [string, string][]): string {
+  return entries
+    .map(
+      ([key, value]) =>
+        `<tr><td class="key">${escapeHtml(key)}</td><td class="value">${escapeHtml(value)}</td><td class="copy-cell"><button class="copy-row-btn" data-copy="${escapeHtml(value)}" title="Copy ${escapeHtml(key)}">Copy</button></td></tr>`,
+    )
+    .join("\n");
+}
+
+/** MP4 の映像情報テーブル */
+function renderVideoSection(video: Mp4VideoInfo): string {
+  const entries: [string, string | undefined][] = [
+    ["Resolution", video.width && video.height ? `${video.width} × ${video.height}` : undefined],
+    ["Duration", video.durationSec !== undefined ? `${video.durationSec} s` : undefined],
+    ["Frame Rate", video.fps !== undefined ? `${video.fps} fps` : undefined],
+    ["Frames", video.frameCount !== undefined ? String(video.frameCount) : undefined],
+    ["Codec", video.codec],
+  ];
+  const rows = renderRows(entries.filter((e): e is [string, string] => e[1] !== undefined));
+  return rows ? `<h2>Video</h2><table>${rows}</table>` : "";
 }
 
 /**
@@ -157,7 +189,7 @@ export class MetadataPanel {
   }
 
   /**
-   * ファイルからメタデータを読み取る（PNG: SD / ComfyUI、JPEG: EXIF）。
+   * ファイルからメタデータを読み取る（PNG: SD / ComfyUI、JPEG: EXIF、MP4: ComfyUI / 映像情報）。
    */
   public static async readMetadata(filePath: string): Promise<MetadataInfo> {
     return MetadataPanel._readMetadata(filePath, path.extname(filePath).toLowerCase());
@@ -170,11 +202,16 @@ export class MetadataPanel {
     const fileName = path.basename(filePath);
     switch (info.kind) {
       case "sd":
-        return { title: `SD: ${fileName}`, html: MetadataPanel._sdHtml(fileName, info.data) };
+        return { title: `${info.badge ?? "SD"}: ${fileName}`, html: MetadataPanel._sdHtml(fileName, info.data, info.badge) };
       case "comfyui":
-        return { title: `ComfyUI: ${fileName}`, html: MetadataPanel._comfyuiHtml(fileName, info.data) };
+        return {
+          title: `ComfyUI: ${fileName}`,
+          html: MetadataPanel._comfyuiHtml(fileName, info.data, info.video, info.note),
+        };
       case "exif":
         return { title: `EXIF: ${fileName}`, html: MetadataPanel._exifHtml(fileName, info.data) };
+      case "video":
+        return { title: `Video: ${fileName}`, html: MetadataPanel._videoHtml(fileName, info.data) };
       case "none":
         return { title: `Info: ${fileName}`, html: MetadataPanel._emptyHtml() };
     }
@@ -226,6 +263,33 @@ export class MetadataPanel {
       }
     }
 
+    // MP4 → ComfyUI metadata (comment タグ) or 映像情報のみ
+    if (MP4_EXTENSIONS.has(ext)) {
+      try {
+        const mp4 = await readMp4Metadata(filePath);
+        const { rawPrompt, rawWorkflow } = extractComfyUIFromMp4Tags(mp4.tags);
+        if (rawPrompt || rawWorkflow) {
+          const { width, height } = mp4.video ?? {};
+          const videoSize = width && height ? { width, height } : undefined;
+          return {
+            kind: "comfyui",
+            data: parseComfyUIPrompt(rawPrompt, rawWorkflow, videoSize),
+            video: mp4.video,
+          };
+        }
+        if (mp4.video || mp4.tags.size > 0) {
+          return { kind: "video", data: mp4 };
+        }
+      } catch {
+        /* 書き込み途中・破損ファイルは none 扱い */
+      }
+    }
+
+    // JSON → ComfyUI (API / UI 形式) or 画像から書き出したエクスポート形式
+    if (ext === ".json") {
+      return MetadataPanel._readJsonMetadata(filePath);
+    }
+
     // JPEG → EXIF
     if (JPEG_EXTENSIONS.has(ext)) {
       try {
@@ -238,6 +302,22 @@ export class MetadataPanel {
       }
     }
 
+    return { kind: "none" };
+  }
+
+  private static async _readJsonMetadata(filePath: string): Promise<MetadataInfo> {
+    const json = await readJsonMetadata(filePath);
+    if (json.kind === "export") {
+      const { tool, positivePrompt, negativePrompt, settings, raw } = json;
+      return { kind: "sd", data: { positivePrompt, negativePrompt, settings, raw }, badge: tool || "JSON" };
+    }
+    if (json.kind === "comfyui") {
+      const parsed = parseComfyUIPrompt(json.rawPrompt, json.rawWorkflow);
+      // UI 形式から変換した prompt は推定なので、API Prompt としては表示・エクスポートしない
+      return json.format === "workflow"
+        ? { kind: "comfyui", data: { ...parsed, rawPrompt: "" }, note: WORKFLOW_CONVERTED_NOTE }
+        : { kind: "comfyui", data: parsed };
+    }
     return { kind: "none" };
   }
 
@@ -263,7 +343,8 @@ export class MetadataPanel {
 
   // ── SD Metadata HTML ──
 
-  private static _sdHtml(fileName: string, metadata: SDMetadata): string {
+  /** @param badge バッジに出す生成ツール名（省略時は "SD Metadata"） */
+  private static _sdHtml(fileName: string, metadata: SDMetadata, badge = "SD Metadata"): string {
     const nonce = getNonce();
     const settingsRows = Object.entries(metadata.settings)
       .map(
@@ -283,7 +364,7 @@ ${MetadataPanel._commonStyles()}
 </head>
 <body>
   <div class="file-name">${escapeHtml(fileName)}</div>
-  <span class="badge sd">SD Metadata</span>
+  <span class="badge ${/comfyui/i.test(badge) ? "comfyui" : "sd"}">${escapeHtml(badge)}</span>
 
   <div class="section-header">
     <h2>Positive Prompt</h2>
@@ -327,14 +408,18 @@ ${MetadataPanel._commonStyles()}
 
   // ── ComfyUI HTML ──
 
-  private static _comfyuiHtml(fileName: string, metadata: ComfyUIMetadata): string {
+  /**
+   * @param video MP4 の場合の映像情報（Video セクションを表示）
+   * @param note 表示上の注記（UI 形式 workflow から変換した場合など）
+   */
+  private static _comfyuiHtml(
+    fileName: string,
+    metadata: ComfyUIMetadata,
+    video?: Mp4VideoInfo,
+    note?: string,
+  ): string {
     const nonce = getNonce();
-    const settingsRows = Object.entries(metadata.settings)
-      .map(
-        ([key, value]) =>
-          `<tr><td class="key">${escapeHtml(key)}</td><td class="value">${escapeHtml(value)}</td><td class="copy-cell"><button class="copy-row-btn" data-copy="${escapeHtml(value)}" title="Copy ${escapeHtml(key)}">Copy</button></td></tr>`,
-      )
-      .join("\n");
+    const settingsRows = renderRows(Object.entries(metadata.settings));
 
     let formattedPrompt = metadata.rawPrompt;
     try {
@@ -369,8 +454,12 @@ ${MetadataPanel._commonStyles()}
   ${
     metadata.rawWorkflow
       ? ""
-      : `<div class="note">この画像には UI 形式の workflow が含まれていません。API 形式の prompt をエクスポートできます（ComfyUI にドラッグ＆ドロップで読み込み可能）。</div>`
+      : `<div class="note">このファイルには UI 形式の workflow が含まれていません。API 形式の prompt をエクスポートできます（ComfyUI にドラッグ＆ドロップで読み込み可能）。</div>`
   }
+
+  ${note ? `<div class="note">${escapeHtml(note)}</div>` : ""}
+
+  ${video ? renderVideoSection(video) : ""}
 
   <div class="section-header">
     <h2>Positive Prompt</h2>
@@ -403,11 +492,17 @@ ${MetadataPanel._commonStyles()}
 
   ${renderComfyUINodes(metadata.nodes)}
 
+  ${
+    metadata.rawPrompt
+      ? `
   <details>
     <summary>Raw Prompt (JSON)</summary>
     <button class="copy-btn" data-copy-id="raw-prompt" style="margin-top:4px">Copy</button>
     <div class="prompt-block raw-json" id="raw-prompt">${escapeHtml(formattedPrompt)}</div>
   </details>
+  `
+      : ""
+  }
 
   ${
     metadata.rawWorkflow
@@ -528,6 +623,30 @@ ${MetadataPanel._commonStyles()}
   <div class="file-name">${escapeHtml(fileName)}</div>
   <span class="badge exif">EXIF</span>
   ${sections.join("\n")}
+  ${MetadataPanel._copyScript(nonce)}
+</body>
+</html>`;
+  }
+
+  // ── Video (MP4, ComfyUI メタデータなし) HTML ──
+
+  private static _videoHtml(fileName: string, metadata: Mp4Metadata): string {
+    const nonce = getNonce();
+    const tagRows = renderRows([...metadata.tags.entries()]);
+    return /* html */ `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy"
+  content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+${MetadataPanel._commonStyles()}
+</head>
+<body>
+  <div class="file-name">${escapeHtml(fileName)}</div>
+  <span class="badge video">Video</span>
+  ${metadata.video ? renderVideoSection(metadata.video) : ""}
+  ${tagRows ? `<h2>Metadata Tags</h2><table>${tagRows}</table>` : ""}
   ${MetadataPanel._copyScript(nonce)}
 </body>
 </html>`;
@@ -665,6 +784,10 @@ ${MetadataPanel._commonStyles()}
   }
   .badge.comfyui {
     background: var(--vscode-charts-orange, #ff9800);
+    color: #fff;
+  }
+  .badge.video {
+    background: var(--vscode-charts-purple, #9c27b0);
     color: #fff;
   }
   .badge.exif {

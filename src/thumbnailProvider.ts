@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { scanDirectory, MediaFile } from './mediaUtils';
 import { PreviewPanel } from './previewPanel';
 import { generateThumbnailGridHtml } from './thumbnailHtml';
+import { applySettingChange, getEnabledFileTypes } from './thumbnailSettings';
 
 export class ThumbnailProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'imageThumbnails.panel';
@@ -36,9 +37,7 @@ export class ThumbnailProvider implements vscode.WebviewViewProvider {
       if (message.command === 'openFile') {
         this._openPreview(message.filePath);
       } else if (message.command === 'changeSetting') {
-        vscode.workspace.getConfiguration('imageThumbnails').update(
-          message.key, message.value, vscode.ConfigurationTarget.Global
-        );
+        applySettingChange(message.key, message.value);
       } else if (message.command === 'cutFile') {
         vscode.commands.executeCommand('imageThumbnails.cutFile', { filePath: message.filePath });
       } else if (message.command === 'copyFile') {
@@ -70,7 +69,7 @@ export class ThumbnailProvider implements vscode.WebviewViewProvider {
         localResourceRoots: this._getResourceRoots(),
       };
     }
-    const files = await scanDirectory(dirPath);
+    const files = await scanDirectory(dirPath, getEnabledFileTypes());
     this._lastFiles = files;
     this._updateHtml(files);
   }

@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { scanDirectory, MediaFile } from './mediaUtils';
 import { generateThumbnailGridHtml } from './thumbnailHtml';
 import { PreviewPanel } from './previewPanel';
+import { applySettingChange, getEnabledFileTypes } from './thumbnailSettings';
 
 export class ThumbnailPanel {
   private static _instance: ThumbnailPanel | undefined;
@@ -40,7 +41,7 @@ export class ThumbnailPanel {
   }
 
   public static async showDirectory(extensionUri: vscode.Uri, dirPath: string): Promise<void> {
-    const files = await scanDirectory(dirPath);
+    const files = await scanDirectory(dirPath, getEnabledFileTypes());
     if (ThumbnailPanel._instance) {
       ThumbnailPanel._instance._currentDir = dirPath;
       ThumbnailPanel._instance._files = files;
@@ -87,9 +88,7 @@ export class ThumbnailPanel {
         if (msg.command === 'openFile') {
           this._openPreview(msg.filePath);
         } else if (msg.command === 'changeSetting') {
-          vscode.workspace.getConfiguration('imageThumbnails').update(
-            msg.key, msg.value, vscode.ConfigurationTarget.Global
-          );
+          applySettingChange(msg.key, msg.value);
         } else if (msg.command === 'cutFile') {
           vscode.commands.executeCommand('imageThumbnails.cutFile', { filePath: msg.filePath });
         } else if (msg.command === 'copyFile') {

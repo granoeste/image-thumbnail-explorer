@@ -116,6 +116,9 @@ export class PreviewPanel {
               vscode.Uri.file(this._files[this._currentIndex].fullPath)
             );
             break;
+          case 'openInEditor':
+            this._openCurrentInEditor();
+            break;
           case 'toggleMetadata':
             // ユーザーの明示的な操作を優先（サイドバー連動の自動復元は行わない）
             this._restoreMetadata = false;
@@ -128,6 +131,21 @@ export class PreviewPanel {
     );
 
     this._update();
+  }
+
+  /** JSON エントリをテキストエディタで開く（パスは webview からではなく現在のエントリを使う） */
+  private _openCurrentInEditor(): void {
+    const file = this._files[this._currentIndex];
+    if (!file || file.type !== 'json') {
+      return;
+    }
+    vscode.window.showTextDocument(vscode.Uri.file(file.fullPath), {
+      preview: true,
+      viewColumn: vscode.ViewColumn.Active,
+    }).then(undefined, (err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      vscode.window.showErrorMessage(`Failed to open ${file.name}: ${message}`);
+    });
   }
 
   private _setMetadataVisible(visible: boolean): void {
@@ -175,14 +193,19 @@ export class PreviewPanel {
     const fileUri = webview.asWebviewUri(vscode.Uri.file(file.fullPath));
     const nonce = getNonce();
     const isVideo = file.type === 'video';
+    const isJson = file.type === 'json';
     const counter = `${this._currentIndex + 1} / ${this._files.length}`;
     const escapedName = this._escapeHtml(file.name);
     const hasPrev = this._currentIndex > 0;
     const hasNext = this._currentIndex < this._files.length - 1;
 
-    const mediaHtml = isVideo
-      ? `<video id="media" src="${fileUri}" controls autoplay muted></video>`
-      : `<img id="media" src="${fileUri}" alt="${escapedName}" draggable="false">`;
+    const mediaHtml = isJson
+      ? this._getJsonCardHtml(escapedName)
+      : isVideo
+        ? `<video id="media" src="${fileUri}" controls autoplay muted></video>`
+        : `<img id="media" src="${fileUri}" alt="${escapedName}" draggable="false">`;
+    // JSON カードではズーム系ボタンは無効
+    const zoomDisabled = isJson ? 'disabled' : '';
 
     return /* html */ `<!DOCTYPE html>
 <html lang="en">
@@ -215,6 +238,42 @@ export class PreviewPanel {
       cursor: grab;
     }
     .media-area.dragging { cursor: grabbing; }
+    .media-area.json-mode { cursor: default; }
+
+    /* ── JSON card ── */
+    .json-card {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .json-card-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      max-width: 80%;
+      padding: 24px 32px;
+      border: 1px solid var(--vscode-panel-border, rgba(255,255,255,0.15));
+      border-radius: 6px;
+      background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+      text-align: center;
+    }
+    .json-card-icon {
+      font-family: var(--vscode-editor-font-family, monospace);
+      font-size: 48px;
+      font-weight: bold;
+      color: var(--vscode-descriptionForeground, var(--vscode-foreground));
+    }
+    .json-card-name {
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .json-card-label {
+      font-size: 12px;
+      opacity: 0.7;
+    }
 
     /* ── Media ── */
     #media {
@@ -314,7 +373,7 @@ export class PreviewPanel {
 </head>
 <body>
   <div class="container">
-    <div class="media-area" id="mediaArea">
+    <div class="media-area${isJson ? ' json-mode' : ''}" id="mediaArea">
       ${mediaHtml}
     </div>
     <div class="bottom-bar">
@@ -327,11 +386,11 @@ export class PreviewPanel {
         <span class="file-name" title="${escapedName}">${escapedName}</span>
       </div>
       <div class="zoom-area">
-        <button id="zoomOutBtn" title="Zoom out (-)">&#8722;</button>
-        <span class="zoom-label" id="zoomLabel">Fit</span>
-        <button id="zoomInBtn" title="Zoom in (+)">&#43;</button>
-        <button id="zoomFitBtn" title="Fit to view (0)">Fit</button>
-        <button id="zoom100Btn" title="Actual size (1)">1:1</button>
+        <button id="zoomOutBtn" title="Zoom out (-)" ${zoomDisabled}>&#8722;</button>
+        <span class="zoom-label" id="zoomLabel">${isJson ? '&#8212;' : 'Fit'}</span>
+        <button id="zoomInBtn" title="Zoom in (+)" ${zoomDisabled}>&#43;</button>
+        <button id="zoomFitBtn" title="Fit to view (0)" ${zoomDisabled}>Fit</button>
+        <button id="zoom100Btn" title="Actual size (1)" ${zoomDisabled}>1:1</button>
         <span class="separator"></span>
         <button id="metadataBtn" class="${this._metadataVisible ? 'active' : ''}" title="Toggle metadata panel (i)">&#9432; Info</button>
       </div>
@@ -346,6 +405,8 @@ export class PreviewPanel {
     const prevBtn = document.getElementById('prevBtn');
     const nextBtn = document.getElementById('nextBtn');
     const isVideo = ${isVideo};
+    // JSON カードでは #media が無いため、ズーム・パン系は何もしない
+    const hasMedia = !!media;
 
     // ── Zoom state ──
     let scale = 1;
@@ -354,6 +415,7 @@ export class PreviewPanel {
     let isFitMode = true;
 
     function calcFitScale() {
+      if (!hasMedia) { return 1; }
       const aw = mediaArea.clientWidth;
       const ah = mediaArea.clientHeight;
       let mw, mh;
@@ -369,6 +431,7 @@ export class PreviewPanel {
     }
 
     function applyTransform() {
+      if (!hasMedia) { return; }
       media.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + scale + ')';
       if (isFitMode) {
         zoomLabel.textContent = 'Fit';
@@ -378,6 +441,7 @@ export class PreviewPanel {
     }
 
     function fitToView() {
+      if (!hasMedia) { return; }
       fitScale = calcFitScale();
       scale = fitScale;
       isFitMode = true;
@@ -385,6 +449,7 @@ export class PreviewPanel {
     }
 
     function centerMedia() {
+      if (!hasMedia) { return; }
       const aw = mediaArea.clientWidth;
       const ah = mediaArea.clientHeight;
       let mw, mh;
@@ -401,6 +466,7 @@ export class PreviewPanel {
     }
 
     function zoomTo(newScale, pivotX, pivotY) {
+      if (!hasMedia) { return; }
       const minScale = fitScale * 0.1;
       const maxScale = 20;
       newScale = Math.max(minScale, Math.min(maxScale, newScale));
@@ -419,7 +485,9 @@ export class PreviewPanel {
       fitToView();
     }
 
-    if (isVideo) {
+    if (!hasMedia) {
+      // JSON カード: 初期化不要
+    } else if (isVideo) {
       media.addEventListener('loadedmetadata', init);
     } else {
       if (media.complete && media.naturalWidth > 0) {
@@ -458,7 +526,7 @@ export class PreviewPanel {
     let panStartX = 0, panStartY = 0;
 
     mediaArea.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) { return; }
+      if (!hasMedia || e.button !== 0) { return; }
       isDragging = true;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
@@ -509,6 +577,7 @@ export class PreviewPanel {
           fitToView();
           break;
         case '1':
+          if (!hasMedia) { break; }
           isFitMode = false;
           scale = 1;
           centerMedia();
@@ -530,10 +599,19 @@ export class PreviewPanel {
       fitToView();
     });
     document.getElementById('zoom100Btn').addEventListener('click', () => {
+      if (!hasMedia) { return; }
       isFitMode = false;
       scale = 1;
       centerMedia();
     });
+
+    // ── JSON card: open in editor ──
+    const openInEditorBtn = document.getElementById('openInEditorBtn');
+    if (openInEditorBtn) {
+      openInEditorBtn.addEventListener('click', () => {
+        vscode.postMessage({ command: 'openInEditor' });
+      });
+    }
 
     // ── Metadata toggle ──
     const metadataBtn = document.getElementById('metadataBtn');
@@ -561,6 +639,18 @@ export class PreviewPanel {
   </script>
 </body>
 </html>`;
+  }
+
+  /** JSON エントリ用のカード（#media は持たない） */
+  private _getJsonCardHtml(escapedName: string): string {
+    return `<div class="json-card">
+        <div class="json-card-box">
+          <div class="json-card-icon" aria-hidden="true">{ }</div>
+          <div class="json-card-name">${escapedName}</div>
+          <div class="json-card-label">JSON metadata &#8212; see the Metadata panel / sidebar</div>
+          <button id="openInEditorBtn" type="button">Open in Editor</button>
+        </div>
+      </div>`;
   }
 
   private static _getResourceRoots(files: MediaFile[]): vscode.Uri[] {

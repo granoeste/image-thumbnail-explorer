@@ -6,6 +6,11 @@ import { FolderTreeProvider, FolderItem } from './folderTreeProvider';
 import { PreviewPanel } from './previewPanel';
 import { MetadataViewProvider } from './metadataViewProvider';
 import { isMediaFile } from './mediaUtils';
+import { readJsonMetadata } from './jsonMetadataReader';
+import { getEnabledFileTypes } from './thumbnailSettings';
+
+/** ファイル作成・削除が続いたときに一覧の再スキャンをまとめる間隔 (ms) */
+const REFRESH_DEBOUNCE_MS = 300;
 
 // Internal clipboard for cut/copy operations
 let clipboardFile: { filePath: string; operation: 'cut' | 'copy' } | undefined;
@@ -50,11 +55,41 @@ export function activate(context: vscode.ExtensionContext) {
   });
 
   // Metadata view follows images opened in regular editor tabs as well
-  const syncMetadataWithActiveTab = () => {
+  const getActiveTabFilePath = (): string | undefined => {
     const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input as { uri?: vscode.Uri } | undefined;
     const uri = input?.uri;
-    if (uri && uri.scheme === 'file' && isMediaFile(path.extname(uri.fsPath))) {
-      metadataViewProvider.showFile(uri.fsPath);
+    return uri && uri.scheme === 'file' ? uri.fsPath : undefined;
+  };
+  // JSON は生成メタデータを含む場合のみ表示（package.json 等では切り替えない）
+  let lastCheckedJsonKey: string | undefined;
+  const syncJsonWithActiveTab = async (filePath: string) => {
+    // onDidChangeTabs は頻繁に発火するため、同じファイル・同じ更新時刻なら読み直さない
+    const { mtimeMs } = await vscode.workspace.fs.stat(vscode.Uri.file(filePath)).then(
+      (stat) => ({ mtimeMs: stat.mtime }),
+      () => ({ mtimeMs: -1 }),
+    );
+    const key = `${filePath}:${mtimeMs}`;
+    if (key === lastCheckedJsonKey) {
+      return;
+    }
+    lastCheckedJsonKey = key;
+    const metadata = await readJsonMetadata(filePath);
+    // 読み込み中に別タブへ切り替わった場合は古い結果を反映しない
+    if (getActiveTabFilePath() === filePath && metadata.kind !== 'none') {
+      metadataViewProvider.showFile(filePath);
+    }
+  };
+  const syncMetadataWithActiveTab = () => {
+    const filePath = getActiveTabFilePath();
+    if (filePath?.toLowerCase().endsWith('.json')) {
+      syncJsonWithActiveTab(filePath).catch((err: unknown) => {
+        console.error(`[imageThumbnails] Failed to read JSON metadata: ${filePath}`, err);
+      });
+      return;
+    }
+    lastCheckedJsonKey = undefined;
+    if (filePath && isMediaFile(path.extname(filePath))) {
+      metadataViewProvider.showFile(filePath);
     }
   };
   context.subscriptions.push(
@@ -279,11 +314,12 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  // Re-render grids when thumbnail settings change
+  // Re-render (rescan) grids when thumbnail settings / file type filter change
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('imageThumbnails.thumbnailSize') ||
-          e.affectsConfiguration('imageThumbnails.thumbnailFit')) {
+          e.affectsConfiguration('imageThumbnails.thumbnailFit') ||
+          e.affectsConfiguration('imageThumbnails.fileTypes')) {
         thumbnailProvider.refresh();
         ThumbnailPanel.refresh(context.extensionUri);
       }
@@ -292,18 +328,32 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Watch for file changes to auto-refresh
   if (vscode.workspace.workspaceFolders) {
-    const watcher = vscode.workspace.createFileSystemWatcher('**/*.{png,jpg,jpeg,gif,webp,bmp,svg,mp4,webm}');
-    watcher.onDidCreate(() => {
-      folderTreeProvider.refresh();
-      thumbnailProvider.refresh();
-      ThumbnailPanel.refresh(context.extensionUri);
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*.{png,jpg,jpeg,gif,webp,bmp,svg,mp4,webm,json}');
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRefresh = (uri: vscode.Uri) => {
+      // JSON はフィルターで表示しているときだけ（node_modules 等の JSON 変更で再スキャンしない）
+      if (uri.fsPath.toLowerCase().endsWith('.json') && !getEnabledFileTypes().includes('json')) {
+        return;
+      }
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+      }
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined;
+        folderTreeProvider.refresh();
+        thumbnailProvider.refresh();
+        ThumbnailPanel.refresh(context.extensionUri);
+      }, REFRESH_DEBOUNCE_MS);
+    };
+    watcher.onDidCreate(scheduleRefresh);
+    watcher.onDidDelete(scheduleRefresh);
+    context.subscriptions.push(watcher, {
+      dispose: () => {
+        if (refreshTimer) {
+          clearTimeout(refreshTimer);
+        }
+      },
     });
-    watcher.onDidDelete(() => {
-      folderTreeProvider.refresh();
-      thumbnailProvider.refresh();
-      ThumbnailPanel.refresh(context.extensionUri);
-    });
-    context.subscriptions.push(watcher);
   }
 }
 

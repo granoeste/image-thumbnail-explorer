@@ -2,11 +2,12 @@ English version: [README.md](README.md)
 
 # Image Thumbnail Explorer
 
-VS Code のサイドバーで画像・動画のサムネイルをグリッド表示する拡張機能です。フル機能のプレビューパネルとメタデータビューアを備えています。
+VS Code のサイドバーで画像・動画のサムネイルをグリッド表示する拡張機能です。フル機能のプレビューパネルとメタデータビューア（PNG・JPEG・MP4・エクスポートした JSON）を備えています。
 
 ## 機能
 
 - **サムネイルグリッド** — サイドバーまたはエディタ領域で、画像・動画をレスポンシブなグリッドで一覧表示
+- **ファイル種別フィルター** — グリッド上部のフィルターアイコンを押し、ドロップダウンで **Image / Video / JSON** にチェックして表示を切り替え（一部の種別を隠しているときはアイコンがハイライト）。JSON（エクスポートした ComfyUI workflow / API prompt、SD のエクスポート JSON）も画像と並べて一覧表示できます
 - **フォルダツリーナビゲーション** — メディアファイルを含むフォルダを自動検出し、ツリー表示
 - **プレビューパネル** — ズーム・パン・キーボードナビゲーション対応のカスタムプレビュー
 - **メタデータパネル** — Stable Diffusion (A1111)、ComfyUI、EXIF メタデータをプレビューと並べて表示
@@ -47,6 +48,7 @@ npx vsce package
 4. サムネイルをクリックすると、ズーム・パン対応の **プレビューパネル** が開きます。
 5. メタデータがある場合は、隣接するパネルに自動表示されます。
 6. プレビューを広く使いたい場合は、セカンダリサイドバー（**表示 → 外観 → セカンダリ サイド バー**）の **Image Metadata** ビューを開きます。表示中は隣接するメタデータパネルが自動でオフになります。
+7. エクスポートした JSON も一覧に出す場合は、グリッド上部のフィルターアイコンを押して **JSON** にチェックします（[ファイル種別フィルター](#ファイル種別フィルター) 参照）。
 
 エクスプローラーでフォルダを右クリックし、**Show Thumbnails for This Folder** を選択することもできます。
 
@@ -56,6 +58,7 @@ npx vsce package
 |---------|---------|---------|-------------|
 | `imageThumbnails.thumbnailSize` | `small` (80px)、`medium` (120px)、`large` (180px) | `medium` | サムネイルのサイズ |
 | `imageThumbnails.thumbnailFit` | `crop`、`fitHeight`、`fitWidth`、`fitCenter` | `crop` | サムネイルのフィット方式 |
+| `imageThumbnails.fileTypes` | `image`、`video`、`json` の組み合わせ | `["image", "video"]` | グリッドに表示するファイル種別（グリッド上部のフィルターアイコンからも変更可能） |
 
 **フィットモードの詳細:**
 
@@ -107,6 +110,19 @@ MP4, WebM
 
 動画には「VIDEO」バッジがオーバーレイ表示され、プレビューパネルではコントロール付きで再生されます。
 
+### JSON
+
+エクスポートした ComfyUI workflow / API prompt、SD のエクスポート JSON。ファイル種別フィルターで **JSON** にチェックしたときだけ一覧に表示します（初期は非表示）。タイルには「JSON」バッジが付きます。
+
+## ファイル種別フィルター
+
+グリッド上部のフィルターアイコンを押すとドロップダウンが開き、一覧に表示する種別（**Image / Video / JSON**）をチェックで選べます。
+
+- 変更はすぐに反映され、設定 `imageThumbnails.fileTypes` に保存されます。ドロップダウンは開いたままなので、続けて複数の種別を変更できます
+- 最低 1 つはチェックが必要です
+- 全種別を表示しているときはアイコンが線のみの薄い表示、一部の種別を隠しているときは塗りつぶしでハイライト表示になります。マウスを乗せると表示中の種別がツールチップに出ます
+- ドロップダウンの外をクリックするか `Esc` で閉じます
+
 ## メタデータ対応
 
 対応するファイル形式からメタデータを自動的に読み取り、表示します。
@@ -115,11 +131,17 @@ MP4, WebM
 |--------|--------|---------|
 | **Stable Diffusion (A1111)** | PNG `tEXt` チャンク (`parameters`) | Positive/Negative プロンプト、生成設定 |
 | **ComfyUI** | PNG `tEXt` チャンク (`prompt` / `workflow`) | ノードグラフのプロンプト・設定、Workflow Nodes、Raw JSON、JSON エクスポート |
+| **ComfyUI（動画）** | MP4 の `comment` タグ（VideoHelperSuite 等が書き込む `{"prompt", "workflow"}`） | ComfyUI と同じ内容 + 映像情報（解像度・長さ・フレームレート・フレーム数・コーデック） |
+| **Video** | MP4 の `moov` アトム | 映像情報とメタデータタグ（encoder、title 等） |
 | **EXIF** | JPEG APP1 セグメント | カメラ、撮影、画像、GPS、その他のタグ |
+| **ComfyUI（JSON）** | API 形式（`*.api.json`）、UI 形式 workflow（`*.workflow.json`、API 形式に変換して解析）、`{"prompt", "workflow"}` | ComfyUI と同じ内容。変換した workflow は推定のため API Prompt としては表示・エクスポートしません |
+| **SD エクスポート（JSON）** | `{tool, positive, negative, parameter, raw}` | バッジに生成ツール名（`A1111 webUI`、`ComfyUI` 等）、プロンプト、設定、Raw |
+
+グリッドの JSON タイルは同名の画像・動画をサムネイルに使います（例: `0100.workflow.json` → `0100.png`）。クリックするとプレビューパネルにカード（**Open in Editor** ボタン付き）、メタデータパネル / サイドバーに内容を表示します。エディタタブで開いた JSON にもサイドバーが追従しますが、生成メタデータを含む JSON の場合だけです。
 
 すべてのプロンプト・設定フィールドに **コピー** ボタンが付いており、クリップボードへ素早くコピーできます。
 
-ComfyUI の画像では **Export** ボタンで UI 形式の workflow（`.workflow.json`）または API 形式の prompt（`.api.json`）を保存できます。どちらも ComfyUI にドラッグ＆ドロップで読み込めます。
+ComfyUI の画像・MP4 動画では **Export** ボタンで UI 形式の workflow（`.workflow.json`）または API 形式の prompt（`.api.json`）を保存できます。どちらも ComfyUI にドラッグ＆ドロップで読み込めます。
 
 ## キーボードショートカット（サムネイルグリッド）
 

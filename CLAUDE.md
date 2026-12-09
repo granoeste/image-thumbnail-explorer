@@ -3,7 +3,7 @@
 ## Overview
 
 VS Code拡張機能。Explorer サイドバーで画像・動画のサムネイルをグリッド表示する。
-現在のバージョン: **1.2.0** / VS Code `^1.80.0` 必須。
+現在のバージョン: **1.3.0** / VS Code `^1.80.0` 必須。
 
 ## Project Structure
 
@@ -11,17 +11,21 @@ VS Code拡張機能。Explorer サイドバーで画像・動画のサムネイ�
 src/
 ├── extension.ts          # エントリポイント: activate(), コマンド登録, FileWatcher, 設定変更監視
 ├── folderTreeProvider.ts # サイドバーのフォルダツリー (TreeDataProvider)
-├── mediaUtils.ts         # メディアファイル検出・スキャン (isMediaFile, scanDirectory)
+├── mediaUtils.ts         # ファイル検出・スキャン (isMediaFile, getFileType, scanDirectory(types), JSON の同名サムネイル探索)
 ├── thumbnailProvider.ts  # サイドバーのサムネイルWebView (WebviewViewProvider)
 ├── thumbnailPanel.ts     # エディタ領域のサムネイルWebView (WebviewPanel, openInEditor)
-├── thumbnailHtml.ts      # サムネイルグリッドの HTML/CSS/JS 生成 (共通ロジック)
+├── thumbnailHtml.ts      # サムネイルグリッドの HTML/CSS/JS 生成 (共通ロジック, 種別フィルターのドロップダウン)
 ├── previewPanel.ts       # カスタムプレビューパネル (ズーム・パン・ナビゲーション)
-├── metadataPanel.ts      # メタデータ表示パネル (SD / ComfyUI / EXIF 対応) + HTML 生成 (共通)
+├── metadataPanel.ts      # メタデータ表示パネル (SD / ComfyUI / EXIF / Video 対応) + HTML 生成 (共通)
 ├── metadataViewProvider.ts # セカンダリサイドバーのメタデータ表示 (WebviewViewProvider)
 ├── metadataParser.ts     # SD メタデータ文字列パース (A1111 形式)
 ├── comfyuiParser.ts      # ComfyUI ノードグラフ JSON パース (プロンプト・設定抽出)
 ├── pngReader.ts          # PNG バイナリ解析 (tEXt チャンク読み取り, IHDR 画像サイズ)
-└── exifReader.ts         # JPEG EXIF バイナリ解析 (IFD0/ExifSubIFD/GPS タグ)
+├── exifReader.ts         # JPEG EXIF バイナリ解析 (IFD0/ExifSubIFD/GPS タグ)
+├── mp4Reader.ts          # MP4 アトム解析 (moov のみ読み込み: タグ / 映像トラック情報, ComfyUI comment 抽出)
+├── jsonMetadataReader.ts # JSON 判別 (ComfyUI API / UI workflow / {prompt,workflow} / SD エクスポート), UI→API 変換
+├── thumbnailSettings.ts  # 設定 imageThumbnails.fileTypes の読み取り、webview の changeSetting 検証
+└── test/                 # node:test によるユニットテスト (npm test)
 out/                      # コンパイル済みJS + sourcemap
 *.vsix                    # パッケージ済みリリース
 ```
@@ -32,6 +36,7 @@ out/                      # コンパイル済みJS + sourcemap
 npm run compile    # 単発ビルド
 npm run watch      # watchモード (開発時推奨)
 npx vsce package   # .vsix 生成
+npm test           # compile + node:test (MP4_SAMPLE=<mp4>, JSON_SAMPLE_DIR=<0100.workflow.json / 0100.api.json のあるフォルダ> で実ファイルテストも実行)
 ```
 
 - **デバッグ**: F5 で Extension Development Host 起動 (`.vscode/launch.json`)
@@ -54,7 +59,8 @@ npx vsce package   # .vsix 生成
 
 ### イベント駆動
 - FileSystemWatcher でファイル変更を検知し自動リフレッシュ
-- `onDidChangeConfiguration` でサムネイルサイズ/フィット変更時に再描画
+- `onDidChangeConfiguration` でサムネイルサイズ/フィット/ファイル種別の変更時に再描画
+- FileSystemWatcher の作成・削除はデバウンス（300ms）して再スキャン。JSON の変更は一覧に JSON を表示しているときだけ反応
 - WebView ↔ Extension 間はメッセージパッシングで通信
 - TreeDataProvider は EventEmitter で変更通知
 
@@ -62,11 +68,19 @@ npx vsce package   # .vsix 生成
 - CSP: `default-src 'none'` + nonce ベースの allowlist
 - `escapeHtml()` でファイル名の XSS を防止
 - `_getResourceRoots()` で WebView のリソースアクセスを制限
+- webview からの `changeSetting` は `thumbnailSettings.applySettingChange()` でキーと値を検証してから保存
+
+### 種別フィルター（グリッド上部）
+- フィルターアイコン（インライン SVG）→ チェックボックスのドロップダウン。チェックのたびに `changeSetting` (`fileTypes`) を送信
+- 設定変更で HTML が描き直されるため、ドロップダウンの開閉とフォーカス位置は `vscode.setState()` で引き継ぐ
+- 全種別表示はアイコン線のみ・薄く（非活性）、絞り込み中は塗りつぶし + `.active`（`--vscode-inputOption-active*` の配色）
+- 最後の 1 種別は `disabled` にして外せない。メニュー内のキー入力はグリッドのショートカット（Delete 等）へ伝播させない
 
 ## Supported Media Types
 
 - **画像**: PNG, JPG, JPEG, GIF, WebP, BMP, SVG
 - **動画**: MP4, WebM
+- **JSON**: 一覧表示はフィルター `imageThumbnails.fileTypes` で json を含めたときのみ（初期は非表示）。同名の画像 / 動画をサムネイルに使い、プレビューはカード表示
 
 ## Configuration
 
@@ -74,6 +88,7 @@ npx vsce package   # .vsix 生成
 |---------|---------|---------|-------------|
 | `imageThumbnails.thumbnailSize` | `small` (80px) / `medium` (120px) / `large` (180px) | `medium` | サムネイルサイズ |
 | `imageThumbnails.thumbnailFit` | `crop` / `fitHeight` / `fitWidth` / `fitCenter` | `crop` | サムネイルのフィット方式 |
+| `imageThumbnails.fileTypes` | `image` / `video` / `json` の配列 | `["image", "video"]` | 一覧に表示するファイル種別（グリッド上部のフィルターアイコン → チェックボックスからも変更） |
 
 ## Commands
 
@@ -129,6 +144,10 @@ npx vsce package   # .vsix 生成
 - **SD Metadata** (PNG) — A1111 形式の `parameters` tEXt チャンク
 - **ComfyUI** (PNG) — `prompt` / `workflow` tEXt チャンク（ノードグラフ JSON）
 - **EXIF** (JPEG) — IFD0 / ExifSubIFD / GPS タグ
+- **ComfyUI** (MP4) — `comment` タグ (`©cmt`) の JSON `{prompt, workflow}`。映像情報 (Video セクション) も表示
+- **Video** (MP4) — ComfyUI データが無い MP4 は映像情報 + メタデータタグのみ表示（破損・書き込み途中は none 扱い）
+- **ComfyUI** (JSON) — API 形式 / UI 形式 workflow（API 形式に変換、推定なので API Prompt としては表示・エクスポートしない）/ `{prompt, workflow}`
+- **SD エクスポート** (JSON) — `{tool, positive, negative, parameter, raw}`。SD 表示でバッジとタイトルに `tool`
 
 ### 表示内容
 - **SD**: Positive/Negative Prompt（コピーボタン付き）、Generation Settings（行コピー付き）、Raw Metadata
@@ -138,6 +157,7 @@ npx vsce package   # .vsix 生成
 ### 動作仕様
 - PNG: tEXt チャンクから `parameters` → SD、`prompt` → ComfyUI の順で判定
 - JPEG: EXIF APP1 セグメントを解析
+- MP4: トップレベルのアトムヘッダを seek でたどり `moov` だけを読む（ffmpeg 出力は moov がファイル末尾）
 - クリップボードコピーは `vscode.postMessage` → Extension 側で `vscode.env.clipboard` を使用
 - `preserveFocus: true` でプレビューパネルのフォーカスを奪わない
 - ファイル先頭 64KB を読み取り、IDAT に到達しなければ最大 8MB まで再読み取り
@@ -180,4 +200,4 @@ npx vsce package   # .vsix 生成
 - 新しいフィットモードは `thumbnailHtml.ts` の CSS 分岐に追加
 - サイズ追加は `thumbnailHtml.ts` の `SIZE_MAP` と `package.json` の enum 両方を更新
 - WebView の HTML 変更時は CSP ヘッダーとの整合性を確認すること
-- メタデータ関連コード（`pngReader.ts`, `metadataParser.ts`, `comfyuiParser.ts`, `exifReader.ts`）は `image-metadata-viewer` と共有。変更時は両プロジェクトを同期すること
+- メタデータ関連コード（`pngReader.ts`, `metadataParser.ts`, `comfyuiParser.ts`, `exifReader.ts`, `mp4Reader.ts`, `jsonMetadataReader.ts`）は `image-metadata-viewer` と共有。変更時は両プロジェクトを同期すること

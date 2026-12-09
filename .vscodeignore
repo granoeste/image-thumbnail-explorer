@@ -4,3 +4,9 @@ src/**
 tsconfig.json
 **/*.ts
 **/*.map
+out/test/**
+.claude/**
+.opencode/**
+**/.DS_Store
+tasks/**
+.ruff_cache/**
